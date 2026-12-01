@@ -209,7 +209,25 @@ function createDecisionBook(ref, choices, options) {
       uses: 0,
     };
     decision.options.sort((a, b) => b.score - a.score);
-    decisions.set(key, applyChoice(decision, (id) => ref.driverById.has(id)));
+    // A driver who isn't in the system yet can be created by the import.
+    const newName = toTitleCase(raw);
+    decision.options.push({
+      value: `${NEW_PREFIX}${newName}`,
+      label: `+ New driver "${newName}"`,
+    });
+    if (decision.status === "unresolved") {
+      decision.status = "new";
+      decision.value = `${NEW_PREFIX}${newName}`;
+    }
+    decisions.set(
+      key,
+      applyChoice(
+        decision,
+        (id) =>
+          ref.driverById.has(id) ||
+          (typeof id === "string" && id.startsWith(NEW_PREFIX) && id.length > NEW_PREFIX.length)
+      )
+    );
     return decision;
   }
 
@@ -505,7 +523,9 @@ async function buildImportPreview({ files, companyId, choices = {}, options = {}
     const contractor = ref.contractorById.get(leg.contractorId);
     leg.regNumber = vehicle.regNumber;
     leg.contractorName = contractor.companyName;
-    leg.driverName = ref.driverById.get(leg.driverId)?.name || "";
+    leg.driverName = leg.driverId.startsWith(NEW_PREFIX)
+      ? leg.driverId.slice(NEW_PREFIX.length).trim()
+      : ref.driverById.get(leg.driverId)?.name || "";
     leg.fromName = customerLabel(leg.fromValue, ref);
     leg.toName = customerLabel(leg.toValue, ref);
 
@@ -620,6 +640,14 @@ async function buildImportPreview({ files, companyId, choices = {}, options = {}
     ),
   ];
 
+  const newDriverNames = [
+    ...new Set(
+      legs
+        .filter((leg) => leg.status === "ready" && leg.driverId?.startsWith(NEW_PREFIX))
+        .map((leg) => leg.driverId.slice(NEW_PREFIX.length).trim())
+    ),
+  ];
+
   const count = (status) => legs.filter((leg) => leg.status === status).length;
   const summary = {
     legs: legs.length,
@@ -632,6 +660,7 @@ async function buildImportPreview({ files, companyId, choices = {}, options = {}
     distance: jobs.reduce((sum, job) => sum + job.distance, 0),
     cost: roundMoney(jobs.reduce((sum, job) => sum + job.cost, 0)),
     newCustomers: newCustomerNames.length,
+    newDrivers: newDriverNames.length,
     toReview: decisionList.filter((d) => d.needsReview).length,
   };
 
@@ -642,6 +671,7 @@ async function buildImportPreview({ files, companyId, choices = {}, options = {}
     sheets,
     decisions: decisionList,
     newCustomerNames,
+    newDriverNames,
     jobs,
     legs,
   };
