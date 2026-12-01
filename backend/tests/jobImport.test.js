@@ -239,14 +239,27 @@ describe("Excel vehicle-log import", () => {
     expect(await Customer.countDocuments({ name: "Fuel" })).toBe(1);
   });
 
-  test("unknown driver blocks commit until chosen", async () => {
+  test("unknown driver is created as a new driver on commit", async () => {
     const ctx = await seedCompany();
     const rows = [["TAPIWA", d(3), "", 5000, "SHIPPY", "LAMMEL", 5010, "", 10, "ROMEO", ""]];
     const upload = [{ fileName: "x.xlsx", buffer: buildWorkbook(rows) }];
 
     const preview = await buildImportPreview({ files: upload, companyId: ctx.companyId });
-    expect(preview.summary.blocked).toBe(1);
-    expect(preview.canCommit).toBe(false);
+    expect(preview.summary.blocked).toBe(0);
+    expect(preview.newDriverNames).toEqual(["Tapiwa"]);
+
+    const result = await commitImport({ files: upload, companyId: ctx.companyId });
+    expect(result.newDrivers).toEqual(["Tapiwa"]);
+    const driver = await Driver.findOne({ name: "Tapiwa" }).lean();
+    expect(String(driver.tenantId)).toBe(String(ctx.companyId));
+    const job = await Job.findOne().lean();
+    expect(String(job.driverId)).toBe(String(driver._id));
+  });
+
+  test("unknown driver can be mapped to an existing one", async () => {
+    const ctx = await seedCompany();
+    const rows = [["TAPIWA", d(3), "", 5000, "SHIPPY", "LAMMEL", 5010, "", 10, "ROMEO", ""]];
+    const upload = [{ fileName: "x.xlsx", buffer: buildWorkbook(rows) }];
 
     const result = await commitImport({
       files: upload,

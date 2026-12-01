@@ -456,7 +456,11 @@ const ExcelImportPanel = ({ onImported, customers = [], injectedFile = null }) =
                 </TableHead>
                 <TableBody>
                   {reviewDecisions.map((decision) => {
-                    const chip = STATUS_CHIP[decision.status] || STATUS_CHIP.auto;
+                    const baseChip = STATUS_CHIP[decision.status] || STATUS_CHIP.auto;
+                    const chip =
+                      decision.status === "new" && decision.kind === "driver"
+                        ? { ...baseChip, label: "New driver" }
+                        : baseChip;
                     return (
                       <TableRow key={decision.key}>
                         <TableCell sx={{ fontWeight: 600 }}>{decision.raw}</TableCell>
