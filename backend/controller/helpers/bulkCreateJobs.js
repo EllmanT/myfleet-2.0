@@ -5,7 +5,8 @@ const Driver = require("../../model/driver");
 const Vehicle = require("../../model/vehicle");
 const ContractorStats = require("../../model/contractorStats");
 const ErrorHandler = require("../../utils/ErrorHandler");
-const { companyOwns } = require("../../middleware/tenantAccess");
+const mongoose = require("mongoose");
+const Customer = require("../../model/customer");
 const {
   asNumber,
   roundMoney,
@@ -56,21 +57,42 @@ async function bulkCreateJobs(payloads, { companyId, session = null, timer = nul
   const driverIds = idsOf("driverId");
 
   // Every referenced record must belong to the caller's company (not merely exist).
-  const asCaller = { companyId };
+  // One query per collection (not per record): a big import references hundreds
+  // of places, and a round-trip each exceeded the serverless time limit.
   const customerIds = [...new Set(payloads.flatMap((p) => [p.customer, p.from]).filter(Boolean).map(String))];
+  const owner = await Deliverer.findById(companyId)
+    .select("customer_ids contractor_ids vehicle_ids driver_ids")
+    .session(session)
+    .lean();
+  if (!owner) throw new ErrorHandler("Deliverer not found", 404);
   const mustOwn = [
-    ["contractor_ids", contractorIds],
-    ["vehicle_ids", vehicleIds],
-    ["driver_ids", driverIds],
-    ["customer_ids", customerIds],
+    [Contractor, "contractor_ids", contractorIds],
+    [Vehicle, "vehicle_ids", vehicleIds],
+    [Driver, "driver_ids", driverIds],
+    [Customer, "customer_ids", customerIds],
   ];
-  for (const [field, ids] of mustOwn) {
-    for (const id of ids) {
-      if (!(await companyOwns(asCaller, field, id, session))) {
+  await Promise.all(
+    mustOwn.map(async ([Model, field, ids]) => {
+      if (ids.some((id) => !mongoose.isValidObjectId(id))) {
         throw new ErrorHandler("Invalid contractor, vehicle, driver or customer for job", 400);
       }
-    }
-  }
+      const docs = await Model.find({ _id: { $in: ids } })
+        .select("tenantId")
+        .session(session)
+        .lean();
+      const listed = new Set((owner[field] || []).map(String));
+      const found = new Map(docs.map((d) => [String(d._id), d]));
+      const ok = ids.every((id) => {
+        const doc = found.get(id);
+        if (!doc) return false;
+        if (doc.tenantId != null) return String(doc.tenantId) === String(companyId);
+        return listed.has(id); // not yet stamped: fall back to the company's own list
+      });
+      if (!ok) {
+        throw new ErrorHandler("Invalid contractor, vehicle, driver or customer for job", 400);
+      }
+    })
+  );
 
   const [deliverer, contractors, vehicleCount, driverCount] = await Promise.all([
     Deliverer.findById(companyId)
