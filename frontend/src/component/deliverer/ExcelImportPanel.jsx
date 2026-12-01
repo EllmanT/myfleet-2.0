@@ -256,6 +256,11 @@ const ExcelImportPanel = ({ onImported, customers = [], injectedFile = null }) =
             <Typography variant="h4" fontWeight="bold" color={theme.palette.secondary[100]}>
               Imported {result.jobsCreated} jobs ({result.legsCreated} trips)
             </Typography>
+            {result.newDrivers && result.newDrivers.length > 0 && (
+              <Typography color={theme.palette.secondary[300]}>
+                New drivers added: {result.newDrivers.join(", ")} (complete their licence and ID on the Drivers page)
+              </Typography>
+            )}
             {result.newCustomers.length > 0 && (
               <Typography color={theme.palette.secondary[300]}>
                 New customers added: {result.newCustomers.join(", ")}

@@ -2,6 +2,7 @@ const Customer = require("../../model/customer");
 const Deliverer = require("../../model/deliverer");
 const { ownCustomerFilter } = require("../customerScope");
 const Contractor = require("../../model/contractor");
+const Driver = require("../../model/driver");
 const ErrorHandler = require("../../utils/ErrorHandler");
 const { runWithOptionalTransaction } = require("../../controller/helpers/transaction");
 const { bulkCreateJobs } = require("../../controller/helpers/bulkCreateJobs");
@@ -47,6 +48,52 @@ async function createMissingCustomers(names, session, tenantId) {
   return { idByName, createdNames: created.map((doc) => doc.name) };
 }
 
+// Drivers found in a log but not in the system. Only the name matters; the
+// licence, ID and contact details can be completed later on the Drivers page.
+async function createMissingDrivers(names, session, tenantId) {
+  const idByName = new Map();
+  if (!names.length) return idByName;
+
+  const owner = await Deliverer.findById(tenantId).select("driver_ids").lean();
+  const existing = await Driver.find(ownCustomerFilter(tenantId, owner && owner.driver_ids))
+    .select("name")
+    .session(session)
+    .lean();
+  const existingByName = new Map(existing.map((d) => [normalizeName(d.name), d._id]));
+
+  const toCreate = [];
+  names.forEach((name) => {
+    const key = normalizeName(name);
+    if (!existingByName.has(key) && !toCreate.some((d) => normalizeName(d.name) === key)) {
+      toCreate.push({
+        name,
+        tenantId,
+        companyId: String(tenantId),
+        phoneNumber: "N/A",
+        address: "Added via Excel import",
+        city: "Harare",
+        idNumber: `IMPORT-${Date.now()}-${toCreate.length + 1}`,
+        id: "pending",
+      });
+    }
+  });
+
+  const created = toCreate.length
+    ? await Driver.insertMany(toCreate, session ? { session } : {})
+    : [];
+  created.forEach((doc) => existingByName.set(normalizeName(doc.name), doc._id));
+  names.forEach((name) => idByName.set(name, existingByName.get(normalizeName(name))));
+
+  if (created.length) {
+    await Deliverer.updateOne(
+      { _id: tenantId },
+      { $addToSet: { driver_ids: { $each: created.map((d) => d._id) } } },
+      session ? { session } : {}
+    );
+  }
+  return idByName;
+}
+
 // Atomically claims `count` consecutive job numbers per contractor.
 async function reserveJobNumbers(countByContractor, session) {
   const startByContractor = new Map();
@@ -88,6 +135,15 @@ async function commitImport({ files, companyId, choices = {}, options = {} }) {
       session,
       companyId
     );
+    const driverIdByName = await createMissingDrivers(
+      preview.newDriverNames || [],
+      session,
+      companyId
+    );
+    const driverIdOf = (value) =>
+      value.startsWith(NEW_PREFIX)
+        ? driverIdByName.get(value.slice(NEW_PREFIX.length).trim())
+        : value;
     const customerId = (value) =>
       value.startsWith(NEW_PREFIX)
         ? idByName.get(value.slice(NEW_PREFIX.length).trim())
@@ -121,7 +177,7 @@ async function commitImport({ files, companyId, choices = {}, options = {} }) {
           orderDate: new Date(`${leg.date}T00:00:00.000Z`),
           contractorId: leg.contractorId,
           vehicleId: leg.vehicleId,
-          driverId: leg.driverId,
+          driverId: driverIdOf(leg.driverId),
           mileageOut: String(leg.mileageOut),
           mileageIn: String(leg.mileageIn),
           distance: leg.distance,
@@ -154,6 +210,7 @@ async function commitImport({ files, companyId, choices = {}, options = {} }) {
       jobsCreated: createdJobs.length,
       legsCreated: payloads.length,
       newCustomers: createdNames,
+      newDrivers: preview.newDriverNames || [],
       jobs: createdJobs,
       summary: preview.summary,
     };
