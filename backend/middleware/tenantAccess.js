@@ -48,7 +48,7 @@ const forceOwnCompany = (req, res, next) => {
 // Does the caller's company own this record? `field` is the id array on the
 // Deliverer document (vehicle_ids, driver_ids, customer_ids, contractor_ids,
 // job_ids, admin_ids).
-async function companyOwns(user, field, id) {
+async function companyOwns(user, field, id, session = null) {
   if (isGlobalAdmin(user)) return true;
   if (!user || !user.companyId) return false;
   if (!mongoose.isValidObjectId(id)) return false;
@@ -57,15 +57,15 @@ async function companyOwns(user, field, id) {
   const modelName = TENANT_MODELS[field];
   if (modelName) {
     const Model = require(`../model/${modelName}`);
-    const owned = await Model.exists({ _id: id, tenantId: user.companyId });
+    const owned = await Model.exists({ _id: id, tenantId: user.companyId }).session(session);
     if (owned) return true;
     // A record that names a DIFFERENT owner is never ours, whatever the lists say.
-    const stamped = await Model.exists({ _id: id, tenantId: { $exists: true } });
+    const stamped = await Model.exists({ _id: id, tenantId: { $exists: true } }).session(session);
     if (stamped) return false;
   }
   // Fallback for records not yet backfilled: the company's id lists.
   const Deliverer = require("../model/deliverer");
-  const found = await Deliverer.exists({ _id: user.companyId, [field]: id });
+  const found = await Deliverer.exists({ _id: user.companyId, [field]: id }).session(session);
   return Boolean(found);
 }
 
