@@ -66,7 +66,7 @@ async function bulkCreateJobs(payloads, { companyId, session = null, timer = nul
   ];
   for (const [field, ids] of mustOwn) {
     for (const id of ids) {
-      if (!(await companyOwns(asCaller, field, id))) {
+      if (!(await companyOwns(asCaller, field, id, session))) {
         throw new ErrorHandler("Invalid contractor, vehicle, driver or customer for job", 400);
       }
     }
